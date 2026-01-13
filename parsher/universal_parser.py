@@ -25,7 +25,7 @@ OUTPUT_CSV_FILE = 'products_cleaned_final.csv'  # Output filename
 
 # Define the columns to include in the output
 OUTPUT_COLUMNS = [
-    'Handle','Title','Body (HTML)','Vendor','Product Category','Type','Tags','Published',
+    'Handle','Title','Description','Color','Body (HTML)','Vendor','Product Category','Type','Tags','Published',
     'Option1 Name','Option1 Value','Option1 Linked To','Option2 Name','Option2 Value','Option2 Linked To',
     'Option3 Name','Option3 Value','Option3 Linked To','Variant SKU','Variant Grams','Variant Inventory Tracker',
     'Variant Inventory Qty','Variant Inventory Policy','Variant Fulfillment Service','Variant Price',
@@ -56,6 +56,65 @@ def strip_html(text):
     # Remove extra whitespace
     text = ' '.join(text.split())
     return text.strip()
+
+def extract_description(body_text):
+    """Extract the main description from the body text"""
+    if not body_text:
+        return ''
+    
+    # Strip HTML first
+    clean_text = strip_html(body_text)
+    
+    # Look for "Description:" or "PRODUCT DESCRIPTION" marker
+    desc_match = re.search(r'(?:Description:|PRODUCT DESCRIPTION)\s*(.*?)(?:Features:|Key Features:|Specifications:|FEATURES|$)', 
+                          clean_text, re.IGNORECASE | re.DOTALL)
+    
+    if desc_match:
+        return desc_match.group(1).strip()
+    
+    # If no marker found, take first paragraph (up to 500 chars)
+    if len(clean_text) > 500:
+        return clean_text[:500].strip() + '...'
+    
+    return clean_text
+
+def extract_color(row):
+    """Extract color information from various fields"""
+    colors = set()
+    
+    # Common color keywords to look for
+    color_patterns = [
+        r'\bBlack\b', r'\bWhite\b', r'\bRed\b', r'\bBlue\b', r'\bGreen\b', 
+        r'\bYellow\b', r'\bOrange\b', r'\bPurple\b', r'\bPink\b', r'\bGrey\b', 
+        r'\bGray\b', r'\bBrown\b', r'\bBeige\b', r'\bNavy\b', r'\bTeal\b',
+        r'\bMaroon\b', r'\bOlive\b', r'\bLime\b', r'\bCyan\b', r'\bMagenta\b',
+        r'\bMulti-Color(?:ed)?\b', r'\bSilver\b', r'\bGold\b', r'\bRose\b',
+        r'\bIvory\b', r'\bCream\b', r'\bTan\b', r'\bKhaki\b', r'\bMint\b'
+    ]
+    
+    # Check Title, Tags, Option1 Value, and Type fields
+    fields_to_check = [
+        row.get('Title', ''),
+        row.get('Tags', ''),
+        row.get('Option1 Value', ''),
+        row.get('Type', ''),
+        row.get('Body (HTML)', '')
+    ]
+    
+    combined_text = ' '.join(str(f) for f in fields_to_check if f)
+    
+    # Search for color patterns
+    for pattern in color_patterns:
+        matches = re.findall(pattern, combined_text, re.IGNORECASE)
+        for match in matches:
+            colors.add(match.title())
+    
+    # Also check for Color_ prefix in tags
+    color_tag_match = re.findall(r'Color_([^,]+)', row.get('Tags', ''))
+    for color in color_tag_match:
+        colors.add(color.strip())
+    
+    return ', '.join(sorted(colors)) if colors else ''
 
 def parse_csv():
     """Parse the input CSV and create a clean consolidated output"""
@@ -89,9 +148,16 @@ def parse_csv():
                     # First row for this product - store all data
                     clean_row = {}
                     for col in OUTPUT_COLUMNS[:-1]:  # All except 'All Image URLs'
-                        value = row.get(col, '').strip()
-                        # Strip HTML from all fields
-                        clean_row[col] = strip_html(value) if value else ''
+                        if col == 'Description':
+                            # Extract description from Body (HTML)
+                            clean_row[col] = extract_description(row.get('Body (HTML)', ''))
+                        elif col == 'Color':
+                            # Extract color information
+                            clean_row[col] = extract_color(row)
+                        else:
+                            value = row.get(col, '').strip()
+                            # Strip HTML from all fields
+                            clean_row[col] = strip_html(value) if value else ''
                     clean_row['All Image URLs'] = image_url if image_url else ''
                     products[handle] = clean_row
                 else:
